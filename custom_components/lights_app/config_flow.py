@@ -1,23 +1,24 @@
 """Config flow for lights_app integration."""
-import voluptuous as vol
-from typing import Any
-from bleak import BleakClient
-import re
 
+import re
+from typing import Any
+
+import voluptuous as vol
 from homeassistant import config_entries
 from homeassistant.components.bluetooth import (
     BluetoothServiceInfoBleak,
     async_discovered_service_info,
 )
-from homeassistant.components import bluetooth
 from homeassistant.const import CONF_ADDRESS
 from homeassistant.data_entry_flow import FlowResult
 
-from .const import (
-    DOMAIN,
-    SERVICE,
+from .connection import (
+    BLE_ERRORS,
+    UnsupportedDeviceError,
+    async_connect,
+    async_disconnect,
 )
-from .utils import getNotifyCharacteristic, getWriteCharacteristic
+from .const import DOMAIN, LOGGER
 
 
 class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
@@ -58,26 +59,23 @@ class ConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 discovery_info.address, raise_on_progress=False
             )
             self._abort_if_unique_id_configured()
-            ble_device = bluetooth.async_ble_device_from_address(
-                self.hass, address, connectable=True
-            )
-
-            isValidDevice = False
-            async with BleakClient(ble_device) as client:
-                communicationService = client.services.get_service(SERVICE)
-                if communicationService:
-                    isValidDevice = getWriteCharacteristic(
-                        communicationService
-                    ) and getNotifyCharacteristic(communicationService)
-            if isValidDevice:
+            try:
+                client, _, _ = await async_connect(self.hass, address)
+            except UnsupportedDeviceError:
+                return self.async_abort(reason="not_supported")
+            except BLE_ERRORS as err:
+                LOGGER.debug(
+                    "%s: unable to verify Lights App controller: %s", address, err
+                )
+                errors["base"] = "cannot_connect"
+            else:
+                await async_disconnect(client)
                 return self.async_create_entry(
                     title=local_name,
                     data={
                         CONF_ADDRESS: discovery_info.address,
                     },
                 )
-            else:
-                return self.async_abort(reason="not_supported")
 
         if not self._discovered_devices:
             return self.async_abort(reason="no_devices_found")

@@ -1,28 +1,13 @@
-from bleak import BleakClient, BleakGATTServiceCollection, BleakGATTCharacteristic
-from .const import WRITE_CHARACTERISTIC, LOGGER, NOTIFY_CHARACTERISTIC
-from bleak_retry_connector import BleakClientWithServiceCache
+from homeassistant.util import dt as dt_util
 
 
-def getTurnOnCommand():
-    return bytearray.fromhex("01 01 01 01".replace(" ", ""))
-
-
-def getTurnOffCommand():
-    return bytearray.fromhex("01 01 01 00".replace(" ", ""))
-
-
-def getWriteCharacteristic(service: BleakGATTServiceCollection):
-    writeCharacteristic = service.get_characteristic(WRITE_CHARACTERISTIC)
-    return writeCharacteristic
-
-
-def getNotifyCharacteristic(service: BleakGATTServiceCollection):
-    notifyCharacteristic = service.get_characteristic(NOTIFY_CHARACTERISTIC)
-    return notifyCharacteristic
+def getPowerCommand(power: int) -> bytes:
+    return bytes((0x01, 0x01, 0x01, power))
 
 
 def getLightStateCommand():
-    return bytearray.fromhex("00 00 03 11 26 11".replace(" ", ""))
+    now = dt_util.now()
+    return bytes((0x00, 0x00, 0x03, now.hour, now.minute, now.second))
 
 
 def getModeStateCommand():
@@ -30,28 +15,15 @@ def getModeStateCommand():
 
 
 def getModeCommand(mode):
-    hex_string = "".join(["{:02x}".format(byte) for byte in transformModeToHex(mode)])
-    return bytearray.fromhex(("05 01 02 03 " + hex_string).replace(" ", ""))
+    return bytes.fromhex("05 01 02 03") + transformModeToHex(mode)
 
 
 def getBrightnessCommand(brightness):
     if 10 <= brightness < 100:
-        hex_string = f"03 01 01 {brightness:02x}"
-        return bytearray.fromhex(hex_string.replace(" ", ""))
-    raise Exception(
+        return bytes((0x03, 0x01, 0x01, brightness))
+    raise ValueError(
         "Invalid brightness. Brightness has to be larger than 10 and smaller than 100."
     )
-
-
-def get_brightness_from_bytearray(byte_array):
-    # Assuming brightness value is always at the 4th index (0-based).
-    # Since the bytearray represents the brightness in a single byte, we treat it as a number already in decimal.
-    brightness_value = byte_array[3]
-    # Convert the decimal brightness value to hexadecimal and remove the '0x' prefix
-    brightness_hex = hex(brightness_value)[2:]
-    # Convert the hexadecimal value back to decimal
-    brightness_decimal = int(brightness_hex, 16)
-    return brightness_decimal
 
 
 def convert_device_brightness_to_ha(brightness: int) -> int:
@@ -65,39 +37,6 @@ def convert_ha_brightness_to_device(brightness: int) -> int:
     normalized = max(0, min(255, brightness))
     scaled = round(normalized / 255 * (99 - 10)) + 10
     return max(10, min(99, scaled))
-
-
-async def sendCommand(
-    entryData: dict, client: BleakClient, service: BleakGATTServiceCollection, command
-):
-    try:
-        await client.write_gatt_char(getWriteCharacteristic(service), command, True)
-    except Exception as err:
-        LOGGER.error(err)
-        LOGGER.debug("Detected error on write, calling disconnect handler!")
-        disconnect_handler(entryData)(client)
-
-
-async def updateEntities(entities):
-    for entity in entities:
-        await entity.async_update()
-        entity.async_write_ha_state()
-
-
-def disconnect_handler(entryData: dict):
-    def handleBleakDisconnect(client: BleakClientWithServiceCache) -> None:
-        LOGGER.debug("handleBleakDisconnect")
-        entryData["state"] = None
-        entryData["statePending"] = False
-        entryData["mode"] = None
-        entryData["modePending"] = False
-        entryData["brightness"] = None
-        entryData["brightnessPending"] = False
-        entryData["connection"]["connected"] = False
-        for entity in entryData["entities"]:
-            entity.async_write_ha_state()
-
-    return handleBleakDisconnect
 
 
 def transformModeFromHex(hexByte):
@@ -118,36 +57,9 @@ def transformModeFromHex(hexByte):
 
 def transformModeToHex(currentMode):
     binaryStr = ""
-    for key, value in currentMode.items():
+    for value in currentMode.values():
         binaryStr += "1" if value else "0"
     if binaryStr == "0000000":
         binaryStr = "1000000"
     hex_byte = bytearray([int(binaryStr, 2)])
     return hex_byte
-
-
-def notification_handler(entryData: dict):
-    async def bleak_notification_handler(
-        characteristic: BleakGATTCharacteristic, data: bytearray
-    ):
-        LOGGER.debug("notification_handler")
-        LOGGER.debug(data)
-        # process state
-        if b"\x00\x00\x02" in data and len(data) == 5:
-            state = data[3] == 0x01
-            entryData["state"] = state
-            entryData["statePending"] = False
-            await updateEntities(entryData["entities"])
-
-        # process mode and brightness data
-        if data.startswith(b"\x02\x00") and len(data) == 18:
-            entryData["mode"] = transformModeFromHex(data[-1])
-            entryData["brightness"] = get_brightness_from_bytearray(data)
-            LOGGER.debug(
-                "State of brightness changed to: " + str(entryData["brightness"])
-            )
-            entryData["modePending"] = False
-            entryData["brightnessPending"] = False
-            await updateEntities(entryData["entities"])
-
-    return bleak_notification_handler

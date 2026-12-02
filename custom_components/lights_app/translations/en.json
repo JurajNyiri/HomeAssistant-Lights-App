@@ -10,7 +10,9 @@
         "description": "Select Device"
       }
     },
-    "error": {},
+    "error": {
+      "cannot_connect": "Could not connect to the lights. Check that they are powered and in Bluetooth range, then try again."
+    },
     "abort": {
       "not_supported": "Device is not supported."
     }

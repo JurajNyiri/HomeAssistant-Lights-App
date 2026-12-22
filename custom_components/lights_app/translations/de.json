@@ -1,0 +1,20 @@
+{
+  "title": "Lights App",
+  "config": {
+    "flow_title": "Lights App {name}",
+    "step": {
+      "user": {
+        "data": {
+          "address": "Gerät"
+        },
+        "description": "Gerät auswählen"
+      }
+    },
+    "error": {
+      "cannot_connect": "Verbindung zu den Leuchten fehlgeschlagen. Prüfe, ob sie eingeschaltet und in Bluetooth-Reichweite sind, und versuche es erneut."
+    },
+    "abort": {
+      "not_supported": "Gerät wird nicht unterstützt."
+    }
+  }
+}
